@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Sudut bingkai viewfinder kiri atas -->
+    <path
+        android:pathData="M28,40 L28,31 Q28,28 31,28 L40,28"
+        android:strokeWidth="3.2"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Sudut bingkai viewfinder kanan atas -->
+    <path
+        android:pathData="M68,28 L77,28 Q80,28 80,31 L80,40"
+        android:strokeWidth="3.2"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Sudut bingkai viewfinder kiri bawah -->
+    <path
+        android:pathData="M28,68 L28,77 Q28,80 31,80 L40,80"
+        android:strokeWidth="3.2"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Sudut bingkai viewfinder kanan bawah -->
+    <path
+        android:pathData="M68,80 L77,80 Q80,80 80,77 L80,68"
+        android:strokeWidth="3.2"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Cincin lensa luar -->
+    <path
+        android:pathData="M54,36 A18,18 0 1,1 53.99,36 Z"
+        android:strokeWidth="3"
+        android:strokeColor="#FFFFFF"
+        android:fillColor="#1A00E5FF" />
+
+    <!-- Inti tombol shutter di tengah -->
+    <path
+        android:pathData="M54,44 A10,10 0 1,1 53.99,44 Z"
+        android:fillColor="#00E5FF" />
+
+    <!-- Kilatan cahaya kecil pada lensa -->
+    <path
+        android:pathData="M58,48 A2.5,2.5 0 1,1 57.99,48 Z"
+        android:fillColor="#FFFFFF" />
+</vector>
