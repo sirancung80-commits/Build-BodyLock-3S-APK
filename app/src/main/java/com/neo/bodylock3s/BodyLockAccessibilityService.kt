@@ -1,34 +1,21 @@
 package com.neo.bodylock3s
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
-import android.graphics.Path
-import android.os.Handler
-import android.os.Looper
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class BodyLockAccessibilityService : AccessibilityService() {
 
     companion object {
         var instance: BodyLockAccessibilityService? = null
-    }
-
-    private val handler = Handler(Looper.getMainLooper())
-    private var lockActive = false
-    private var lockEndTime = 0L
-    private var pullStrength = 14
-
-    private val lockRunnable = object : Runnable {
-        override fun run() {
-            if (!lockActive) return
-            if (System.currentTimeMillis() >= lockEndTime) {
-                stopBodyLock()
-                return
-            }
-
-            dispatchMicroHoldGesture(pullStrength)
-            handler.postDelayed(this, 60L)
-        }
     }
 
     override fun onServiceConnected() {
@@ -38,42 +25,85 @@ class BodyLockAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
-    override fun onInterrupt() {
-        stopBodyLock()
-    }
+    override fun onInterrupt() {}
 
     override fun onDestroy() {
         super.onDestroy()
-        stopBodyLock()
         instance = null
     }
 
-    fun startBodyLock(durationMs: Long, pullPx: Int) {
-        pullStrength = pullPx
-        lockEndTime = System.currentTimeMillis() + durationMs
-        if (!lockActive) {
-            lockActive = true
-            handler.post(lockRunnable)
-        }
-    }
-
-    fun stopBodyLock() {
-        lockActive = false
-        handler.removeCallbacks(lockRunnable)
-    }
-
-    private fun dispatchMicroHoldGesture(pullY: Int) {
-        val displayMetrics = resources.displayMetrics
-        val centerX = displayMetrics.widthPixels * 0.65f
-        val centerY = displayMetrics.heightPixels * 0.45f
-
-        val path = Path().apply {
-            moveTo(centerX, centerY)
-            lineTo(centerX, centerY + pullY.toFloat())
+    fun captureNow(onComplete: (Boolean, String) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onComplete(false, "Membutuhkan Android 11 ke atas")
+            return
         }
 
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, null)
+        takeScreenshot(
+            Display.DEFAULT_DISPLAY,
+            mainExecutor,
+            object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    try {
+                        val hwBuffer = screenshot.hardwareBuffer
+                        val colorSpace = screenshot.colorSpace
+                        val hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, colorSpace)
+                        val softBitmap = hwBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                        hwBuffer.close()
+                        hwBitmap?.recycle()
+
+                        if (softBitmap != null) {
+                            val saved = saveBitmapToGallery(softBitmap)
+                            softBitmap.recycle()
+                            if (saved) {
+                                onComplete(true, "Screenshot tersimpan di Galeri!")
+                            } else {
+                                onComplete(false, "Gagal menyimpan gambar ke Galeri")
+                            }
+                        } else {
+                            onComplete(false, "Gagal memproses tangkapan layar")
+                        }
+                    } catch (e: Exception) {
+                        onComplete(false, "Error: ${e.message}")
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    onComplete(false, "Gagal tangkap layar (kode: $errorCode)")
+                }
+            }
+        )
+    }
+
+    private fun saveBitmapToGallery(bitmap: Bitmap): Boolean {
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.getDefault()).format(Date())
+        val fileName = "QuickShot_$timestamp.png"
+
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/QuickShot")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+
+        val resolver = contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+
+        return try {
+            resolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            } ?: return false
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            true
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            false
+        }
     }
 }
