@@ -27,10 +27,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var adStatusText: TextView
     private lateinit var adCounterText: TextView
     private lateinit var btnWatchAd: Button
+    private lateinit var placementInput: EditText
     private lateinit var previewOrb: FrameLayout
     private lateinit var previewOrbBg: GradientDrawable
 
-    private val placementId = "Rewarded_Android"
+    private var activePlacementId = "rewardedVideo"
+    private var triedFallbackPlacement = false
     private var isAdLoaded = false
 
     private val auraColors = listOf(
@@ -331,7 +333,7 @@ class MainActivity : AppCompatActivity() {
         adsCard.addView(adStatusText)
 
         val gameIdInput = EditText(this).apply {
-            hint = "Masukkan Unity Game ID (Contoh: 14851)"
+            hint = "Unity Game ID (Contoh Tes: 14851)"
             setText(prefs.getString("unity_game_id", "14851"))
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#64748B"))
@@ -343,8 +345,30 @@ class MainActivity : AppCompatActivity() {
                 setColor(Color.parseColor("#0B1120"))
                 setStroke(2, Color.parseColor("#1E293B"))
             }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 12 }
         }
         adsCard.addView(gameIdInput)
+
+        val savedPlacement = prefs.getString("unity_placement_id", "rewardedVideo") ?: "rewardedVideo"
+        activePlacementId = savedPlacement
+
+        placementInput = EditText(this).apply {
+            hint = "Placement ID (rewardedVideo / Rewarded_Android)"
+            setText(savedPlacement)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+            textSize = 13f
+            setPadding(24, 18, 24, 18)
+            background = GradientDrawable().apply {
+                cornerRadius = 18f
+                setColor(Color.parseColor("#0B1120"))
+                setStroke(2, Color.parseColor("#1E293B"))
+            }
+        }
+        adsCard.addView(placementInput)
 
         val testModeSwitch = Switch(this).apply {
             text = "Mode Uji Coba (Test Mode - Wajib Aktif Saat Tes)"
@@ -358,18 +382,24 @@ class MainActivity : AppCompatActivity() {
         }
         adsCard.addView(testModeSwitch)
 
-        val btnSaveInitAds = createStyledButton("Simpan Game ID & Muat Ulang Iklan", "#1E293B", "#FFD740").apply {
+        val btnSaveInitAds = createStyledButton("Simpan Pengaturan & Muat Ulang Iklan", "#1E293B", "#FFD740").apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 105
             ).apply { bottomMargin = 14 }
             setOnClickListener {
                 val newId = gameIdInput.text.toString().trim()
+                val newPlacement = placementInput.text.toString().trim().ifEmpty { "rewardedVideo" }
                 if (newId.isEmpty()) {
                     Toast.makeText(this@MainActivity, "Game ID tidak boleh kosong!", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                prefs.edit().putString("unity_game_id", newId).apply()
+                activePlacementId = newPlacement
+                triedFallbackPlacement = false
+                prefs.edit()
+                    .putString("unity_game_id", newId)
+                    .putString("unity_placement_id", newPlacement)
+                    .apply()
                 initUnityAds(newId, testModeSwitch.isChecked)
             }
         }
@@ -463,7 +493,7 @@ class MainActivity : AppCompatActivity() {
         UnityAds.initialize(applicationContext, gameId, testMode, object : IUnityAdsInitializationListener {
             override fun onInitializationComplete() {
                 runOnUiThread {
-                    adStatusText.text = "Status SDK Iklan: Terhubung • Memuat video..."
+                    adStatusText.text = "Status SDK Iklan: Terhubung • Memuat video ($activePlacementId)..."
                     loadRewardedAd()
                 }
             }
@@ -478,17 +508,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadRewardedAd() {
-        UnityAds.load(placementId, object : IUnityAdsLoadListener {
+        UnityAds.load(activePlacementId, object : IUnityAdsLoadListener {
             override fun onUnityAdsAdLoaded(id: String?) {
                 runOnUiThread {
                     isAdLoaded = true
-                    adStatusText.text = "Status SDK Iklan: Video siap diputar!"
+                    adStatusText.text = "Status SDK Iklan: Video siap diputar! ($activePlacementId)"
                     adStatusText.setTextColor(Color.parseColor("#00E676"))
                 }
             }
 
             override fun onUnityAdsFailedToLoad(id: String?, error: UnityAds.UnityAdsLoadError?, message: String?) {
                 runOnUiThread {
+                    // Otomatis coba placement alternatif jika nama placement tidak ditemukan
+                    if (!triedFallbackPlacement && (message?.contains("No placement", ignoreCase = true) == true)) {
+                        triedFallbackPlacement = true
+                        activePlacementId = if (activePlacementId == "Rewarded_Android") "rewardedVideo" else "Rewarded_Android"
+                        placementInput.setText(activePlacementId)
+                        getSharedPreferences("quickshot_prefs", Context.MODE_PRIVATE)
+                            .edit().putString("unity_placement_id", activePlacementId).apply()
+                        loadRewardedAd()
+                        return@runOnUiThread
+                    }
                     isAdLoaded = false
                     adStatusText.text = "Iklan belum tersedia ($error): $message"
                     adStatusText.setTextColor(Color.parseColor("#FF5252"))
@@ -504,7 +544,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        UnityAds.show(this, placementId, UnityAdsShowOptions(), object : IUnityAdsShowListener {
+        UnityAds.show(this, activePlacementId, UnityAdsShowOptions(), object : IUnityAdsShowListener {
             override fun onUnityAdsShowFailure(id: String?, error: UnityAds.UnityAdsShowError?, message: String?) {
                 runOnUiThread {
                     isAdLoaded = false
