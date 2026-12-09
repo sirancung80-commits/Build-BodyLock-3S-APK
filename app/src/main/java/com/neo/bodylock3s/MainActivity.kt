@@ -8,19 +8,30 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
-import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import com.unity3d.ads.IUnityAdsInitializationListener
+import com.unity3d.ads.IUnityAdsLoadListener
+import com.unity3d.ads.IUnityAdsShowListener
+import com.unity3d.ads.UnityAds
+import com.unity3d.ads.UnityAdsShowOptions
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var overlayBadge: TextView
     private lateinit var accessBadge: TextView
     private lateinit var counterText: TextView
+    private lateinit var adStatusText: TextView
+    private lateinit var adCounterText: TextView
+    private lateinit var btnWatchAd: Button
     private lateinit var previewOrb: FrameLayout
     private lateinit var previewOrbBg: GradientDrawable
+
+    private val placementId = "Rewarded_Android"
+    private var isAdLoaded = false
 
     private val auraColors = listOf(
         Pair("Cyan", "#00E5FF"),
@@ -293,7 +304,98 @@ class MainActivity : AppCompatActivity() {
         customCard.addView(soundSwitch)
         root.addView(customCard)
 
-        // --- TOMBOL UTAMA MULAI / MATIKAN ---
+        // --- KARTU UNITY ADS (REWARDED VIDEO) ---
+        val adsCard = createCard("#131C31", "#334155")
+        val adsHeader = TextView(this).apply {
+            text = "MONETISASI IKLAN VIDEO (UNITY ADS)"
+            setTextColor(Color.parseColor("#FFD740"))
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+        }
+        adsCard.addView(adsHeader)
+
+        adCounterText = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 12, 0, 4)
+        }
+        adsCard.addView(adCounterText)
+
+        adStatusText = TextView(this).apply {
+            text = "Status SDK Iklan: Menghubungkan..."
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+            setPadding(0, 0, 0, 14)
+        }
+        adsCard.addView(adStatusText)
+
+        val gameIdInput = EditText(this).apply {
+            hint = "Masukkan Unity Game ID (Contoh: 14851)"
+            setText(prefs.getString("unity_game_id", "14851"))
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+            textSize = 13f
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setPadding(24, 18, 24, 18)
+            background = GradientDrawable().apply {
+                cornerRadius = 18f
+                setColor(Color.parseColor("#0B1120"))
+                setStroke(2, Color.parseColor("#1E293B"))
+            }
+        }
+        adsCard.addView(gameIdInput)
+
+        val testModeSwitch = Switch(this).apply {
+            text = "Mode Uji Coba (Test Mode - Wajib Aktif Saat Tes)"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12f
+            isChecked = prefs.getBoolean("unity_test_mode", true)
+            setPadding(0, 16, 0, 16)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("unity_test_mode", checked).apply()
+            }
+        }
+        adsCard.addView(testModeSwitch)
+
+        val btnSaveInitAds = createStyledButton("Simpan Game ID & Muat Ulang Iklan", "#1E293B", "#FFD740").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                105
+            ).apply { bottomMargin = 14 }
+            setOnClickListener {
+                val newId = gameIdInput.text.toString().trim()
+                if (newId.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "Game ID tidak boleh kosong!", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                prefs.edit().putString("unity_game_id", newId).apply()
+                initUnityAds(newId, testModeSwitch.isChecked)
+            }
+        }
+        adsCard.addView(btnSaveInitAds)
+
+        btnWatchAd = Button(this).apply {
+            text = "🎬  TONTON IKLAN VIDEO (REWARDED)"
+            setTextColor(Color.parseColor("#0B1120"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = 22f
+                setColor(Color.parseColor("#FFD740"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                118
+            )
+            setOnClickListener {
+                showRewardedAd()
+            }
+        }
+        adsCard.addView(btnWatchAd)
+        root.addView(adsCard)
+
+        // --- TOMBOL UTAMA MULAI / MATIKAN OVERLAY ---
         val btnStart = Button(this).apply {
             text = "▶  MUNCULKAN TOMBOL MELAYANG"
             setTextColor(Color.parseColor("#0B1120"))
@@ -306,7 +408,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 130
-            ).apply { topMargin = 12 }
+            ).apply { topMargin = 8 }
             setOnClickListener {
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
                     Toast.makeText(this@MainActivity, "Aktifkan Izin Overlay terlebih dahulu!", Toast.LENGTH_SHORT).show()
@@ -347,13 +449,104 @@ class MainActivity : AppCompatActivity() {
 
         scrollView.addView(root)
         setContentView(scrollView)
+
+        val savedGameId = prefs.getString("unity_game_id", "14851") ?: "14851"
+        val savedTestMode = prefs.getBoolean("unity_test_mode", true)
+        initUnityAds(savedGameId, savedTestMode)
+    }
+
+    private fun initUnityAds(gameId: String, testMode: Boolean) {
+        isAdLoaded = false
+        adStatusText.text = "Status SDK Iklan: Menghubungkan Game ID $gameId..."
+        adStatusText.setTextColor(Color.parseColor("#FFD740"))
+
+        UnityAds.initialize(applicationContext, gameId, testMode, object : IUnityAdsInitializationListener {
+            override fun onInitializationComplete() {
+                runOnUiThread {
+                    adStatusText.text = "Status SDK Iklan: Terhubung • Memuat video..."
+                    loadRewardedAd()
+                }
+            }
+
+            override fun onInitializationFailed(error: UnityAds.UnityAdsInitializationError?, message: String?) {
+                runOnUiThread {
+                    adStatusText.text = "Gagal inisialisasi iklan: $message"
+                    adStatusText.setTextColor(Color.parseColor("#FF5252"))
+                }
+            }
+        })
+    }
+
+    private fun loadRewardedAd() {
+        UnityAds.load(placementId, object : IUnityAdsLoadListener {
+            override fun onUnityAdsAdLoaded(id: String?) {
+                runOnUiThread {
+                    isAdLoaded = true
+                    adStatusText.text = "Status SDK Iklan: Video siap diputar!"
+                    adStatusText.setTextColor(Color.parseColor("#00E676"))
+                }
+            }
+
+            override fun onUnityAdsFailedToLoad(id: String?, error: UnityAds.UnityAdsLoadError?, message: String?) {
+                runOnUiThread {
+                    isAdLoaded = false
+                    adStatusText.text = "Iklan belum tersedia ($error): $message"
+                    adStatusText.setTextColor(Color.parseColor("#FF5252"))
+                }
+            }
+        })
+    }
+
+    private fun showRewardedAd() {
+        if (!isAdLoaded) {
+            Toast.makeText(this, "Video iklan masih dimuat, coba beberapa detik lagi...", Toast.LENGTH_SHORT).show()
+            loadRewardedAd()
+            return
+        }
+
+        UnityAds.show(this, placementId, UnityAdsShowOptions(), object : IUnityAdsShowListener {
+            override fun onUnityAdsShowFailure(id: String?, error: UnityAds.UnityAdsShowError?, message: String?) {
+                runOnUiThread {
+                    isAdLoaded = false
+                    adStatusText.text = "Gagal memutar iklan: $message"
+                    loadRewardedAd()
+                }
+            }
+
+            override fun onUnityAdsShowStart(id: String?) {
+                runOnUiThread {
+                    isAdLoaded = false
+                    adStatusText.text = "Memutar iklan video..."
+                }
+            }
+
+            override fun onUnityAdsShowClick(id: String?) {}
+
+            override fun onUnityAdsShowComplete(id: String?, state: UnityAds.UnityAdsShowCompletionState?) {
+                runOnUiThread {
+                    if (state == UnityAds.UnityAdsShowCompletionState.COMPLETED) {
+                        val prefs = getSharedPreferences("quickshot_prefs", Context.MODE_PRIVATE)
+                        val watched = prefs.getInt("ad_watch_count", 0) + 1
+                        prefs.edit().putInt("ad_watch_count", watched).apply()
+                        adCounterText.text = "Total Video Iklan Selesai Ditonton: $watched kali"
+                        Toast.makeText(this@MainActivity, "Iklan selesai ditonton! Tayangan tercatat.", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this@MainActivity, "Iklan dilewati sebelum selesai.", Toast.LENGTH_SHORT).show()
+                    }
+                    loadRewardedAd()
+                }
+            }
+        })
     }
 
     override fun onResume() {
         super.onResume()
         val prefs = getSharedPreferences("quickshot_prefs", Context.MODE_PRIVATE)
         val count = prefs.getInt("shot_count", 0)
+        val watched = prefs.getInt("ad_watch_count", 0)
+
         counterText.text = "Total Jepretan Tersimpan: $count gambar"
+        adCounterText.text = "Total Video Iklan Selesai Ditonton: $watched kali"
 
         val overlayOk = Settings.canDrawOverlays(this)
         val accessOk = isAccessibilityEnabled()
