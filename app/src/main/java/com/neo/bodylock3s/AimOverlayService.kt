@@ -6,22 +6,24 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.os.CountDownTimer
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 
 class AimOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var overlayView: LinearLayout
-    private lateinit var statusText: TextView
-    private var activeTimer: CountDownTimer? = null
-    private var isLocked = false
+    private lateinit var iconText: TextView
+    private val handler = Handler(Looper.getMainLooper())
+    private var isCapturing = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -29,16 +31,20 @@ class AimOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
+        val prefs = getSharedPreferences("quickshot_prefs", Context.MODE_PRIVATE)
+        val btnSize = prefs.getInt("btn_size", 140)
+        val alphaPercent = prefs.getInt("btn_alpha", 85)
+
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#CC1E1E1E"))
-            setStroke(4, Color.parseColor("#00E676"))
+            setColor(Color.parseColor("#DD181818"))
+            setStroke(4, Color.parseColor("#00E5FF"))
         }
 
-        statusText = TextView(this).apply {
-            text = "LOCK\n3.0s"
+        iconText = TextView(this).apply {
+            text = "SHOT"
             setTextColor(Color.WHITE)
-            textSize = 11f
+            textSize = 12f
             gravity = Gravity.CENTER
         }
 
@@ -46,19 +52,20 @@ class AimOverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = bg
-            addView(statusText)
+            alpha = alphaPercent / 100f
+            addView(iconText)
         }
 
         val params = WindowManager.LayoutParams(
-            150,
-            150,
+            btnSize,
+            btnSize,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 650
-            y = 450
+            x = 120
+            y = 400
         }
 
         var initialX = 0
@@ -80,7 +87,7 @@ class AimOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - initialTouchX).toInt()
                     val dy = (event.rawY - initialTouchY).toInt()
-                    if (kotlin.math.abs(dx) > 10 || kotlin.math.abs(dy) > 10) {
+                    if (kotlin.math.abs(dx) > 12 || kotlin.math.abs(dy) > 12) {
                         moved = true
                         params.x = initialX + dx
                         params.y = initialY + dy
@@ -90,7 +97,7 @@ class AimOverlayService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        triggerBodyLock(bg)
+                        takeOneTapScreenshot(bg)
                     }
                     true
                 }
@@ -101,39 +108,36 @@ class AimOverlayService : Service() {
         windowManager.addView(overlayView, params)
     }
 
-    private fun triggerBodyLock(bg: GradientDrawable) {
-        if (isLocked) return
+    private fun takeOneTapScreenshot(bg: GradientDrawable) {
+        if (isCapturing) return
 
-        val prefs = getSharedPreferences("bodylock_prefs", Context.MODE_PRIVATE)
-        val durationMs = prefs.getInt("lock_duration_ms", 3000).toLong()
-        val pullPx = prefs.getInt("pull_strength", 14)
+        val service = BodyLockAccessibilityService.instance
+        if (service == null) {
+            Toast.makeText(this, "Aktifkan layanan QuickShot di Aksesibilitas dulu!", Toast.LENGTH_SHORT).show()
+            return
+        }
 
-        isLocked = true
-        bg.setStroke(6, Color.parseColor("#FF1744"))
-        BodyLockAccessibilityService.instance?.startBodyLock(durationMs, pullPx)
+        isCapturing = true
+        // Sembunyikan tombol melayang sesaat agar tidak ikut terfoto
+        overlayView.visibility = View.INVISIBLE
 
-        activeTimer?.cancel()
-        activeTimer = object : CountDownTimer(durationMs, 100) {
-            override fun onTick(millisUntilFinished: Long) {
-                val sec = String.format("%.1f", millisUntilFinished / 1000.0)
-                statusText.text = "HOLD\n${sec}s"
+        handler.postDelayed({
+            service.captureNow { success, message ->
+                overlayView.visibility = View.VISIBLE
+                isCapturing = false
+                if (success) {
+                    bg.setStroke(6, Color.parseColor("#00E676"))
+                    handler.postDelayed({
+                        bg.setStroke(4, Color.parseColor("#00E5FF"))
+                    }, 500)
+                }
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             }
-
-            override fun onFinish() {
-                isLocked = false
-                bg.setStroke(4, Color.parseColor("#00E676"))
-                statusText.text = "NORMAL"
-                overlayView.postDelayed({
-                    if (!isLocked) statusText.text = "LOCK\n3.0s"
-                }, 800)
-            }
-        }.start()
+        }, 90L)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        activeTimer?.cancel()
-        BodyLockAccessibilityService.instance?.stopBodyLock()
         if (::overlayView.isInitialized) {
             windowManager.removeView(overlayView)
         }
